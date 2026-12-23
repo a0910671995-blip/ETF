@@ -207,7 +207,10 @@
       gap: 10px;
     }
     @media (min-width: 680px) {
-      .stats-grid { grid-template-columns: repeat(4, 1fr); }
+      .stats-grid { grid-template-columns: repeat(3, 1fr); }
+    }
+    @media (min-width: 860px) {
+      .stats-grid { grid-template-columns: repeat(5, 1fr); }
     }
     .stat-box {
       background: #f8fafc;
@@ -494,9 +497,14 @@
           <div class="stat-sub" id="statUnrealizedPct">0.00%</div>
         </div>
         <div class="stat-box">
+          <div class="stat-label">已實現損益</div>
+          <div class="stat-value" id="statRealizedVal">$0</div>
+          <div class="stat-sub" id="statDivSub">股息 +$0</div>
+        </div>
+        <div class="stat-box">
           <div class="stat-label">總損益（含已實現＋股息）</div>
           <div class="stat-value" id="statTotalPnl">$0</div>
-          <div class="stat-sub" id="statRealized">已實現 $0｜股息 $0</div>
+          <div class="stat-sub" id="statTotalSub">未實現＋已實現＋股息</div>
         </div>
       </div>
 
@@ -945,10 +953,15 @@
       unEl.className = 'stat-value ' + (m.unrealizedPnl > 0 ? 'profit' : m.unrealizedPnl < 0 ? 'loss' : '');
       document.getElementById('statUnrealizedPct').textContent = `${m.unrealizedPct > 0 ? '+' : ''}${m.unrealizedPct.toFixed(2)}%（已估賣出稅費）`;
 
+      const relEl = document.getElementById('statRealizedVal');
+      relEl.textContent = (m.realizedPnl > 0 ? '+' : '') + fmtMoney(m.realizedPnl);
+      relEl.className = 'stat-value ' + (m.realizedPnl > 0 ? 'profit' : m.realizedPnl < 0 ? 'loss' : '');
+      document.getElementById('statDivSub').textContent = `股息 +${fmtMoney(m.totalDividends)}`;
+
       const totEl = document.getElementById('statTotalPnl');
       totEl.textContent = (m.totalPnl > 0 ? '+' : '') + fmtMoney(m.totalPnl);
       totEl.className = 'stat-value ' + (m.totalPnl > 0 ? 'profit' : m.totalPnl < 0 ? 'loss' : '');
-      document.getElementById('statRealized').textContent = `已實現 ${(m.realizedPnl > 0 ? '+' : '')}${fmtMoney(m.realizedPnl)}｜股息 +${fmtMoney(m.totalDividends)}`;
+      document.getElementById('statTotalSub').textContent = `含未實現＋已實現＋股息`;
 
       // Render Realized P&L Table (Sell + Dividend)
       const rTbody = document.getElementById('realizedTableBody');
