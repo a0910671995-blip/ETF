@@ -19,6 +19,8 @@
       --green-bg: #f0fdf4;
       --amber: #d97706;
       --amber-bg: #fffbeb;
+      --purple: #7c3aed;
+      --purple-bg: #f5f3ff;
       --radius: 14px;
       --shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
     }
@@ -197,6 +199,7 @@
     .badge-amber { background: var(--amber-bg); color: var(--amber); }
     .badge-red { background: var(--red-bg); color: var(--red); }
     .badge-green { background: var(--green-bg); color: var(--green); }
+    .badge-purple { background: var(--purple-bg); color: var(--purple); }
     /* Stats Grid */
     .stats-grid {
       display: grid;
@@ -220,12 +223,12 @@
     /* Form */
     .type-toggle {
       display: grid;
-      grid-template-columns: 1fr 1fr;
+      grid-template-columns: 1fr 1fr 1fr;
       gap: 8px;
       margin-bottom: 12px;
     }
     .type-btn {
-      padding: 10px;
+      padding: 10px 6px;
       border-radius: 10px;
       border: 1.5px solid var(--border);
       background: #fff;
@@ -242,6 +245,11 @@
       background: var(--green-bg);
       border-color: var(--green);
       color: var(--green);
+    }
+    .type-btn.active-dividend {
+      background: var(--purple-bg);
+      border-color: var(--purple);
+      color: var(--purple);
     }
     .form-grid {
       display: grid;
@@ -337,7 +345,7 @@
       width: 100%;
       border-collapse: collapse;
       font-size: 13px;
-      min-width: 580px;
+      min-width: 600px;
     }
     th, td {
       padding: 10px 8px;
@@ -486,62 +494,78 @@
           <div class="stat-sub" id="statUnrealizedPct">0.00%</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">總損益（含已實現）</div>
+          <div class="stat-label">總損益（含已實現＋股息）</div>
           <div class="stat-value" id="statTotalPnl">$0</div>
-          <div class="stat-sub" id="statRealized">已實現 $0</div>
+          <div class="stat-sub" id="statRealized">已實現 $0｜股息 $0</div>
         </div>
       </div>
 
       <!-- Add / Edit Transaction Card -->
       <div class="card">
         <div class="card-title">
-          <span id="formTitle">新增交易紀錄</span>
+          <span id="formTitle">新增交易／股息紀錄</span>
           <button class="link-btn" id="cancelEditBtn" style="display:none;font-size:13px;" onclick="cancelEdit()">取消編輯</button>
         </div>
 
         <div class="type-toggle">
           <button type="button" class="type-btn active-buy" id="btnBuy" onclick="setTxType('buy')">買入 (Buy)</button>
           <button type="button" class="type-btn" id="btnSell" onclick="setTxType('sell')">賣出 (Sell)</button>
+          <button type="button" class="type-btn" id="btnDividend" onclick="setTxType('dividend')">領股息 (Div)</button>
         </div>
 
         <form id="txForm" onsubmit="submitTx(event)">
-          <div class="form-grid">
+          <!-- Buy / Sell Fields -->
+          <div class="form-grid" id="tradeFields">
             <div class="field">
               <label>日期</label>
               <input type="date" id="txDate" required />
             </div>
             <div class="field">
-              <label>股數</label>
-              <input type="number" id="txShares" min="1" step="1" placeholder="例如 200" required oninput="onCoreInputChange()" />
+              <label id="sharesLabel">股數</label>
+              <input type="number" id="txShares" min="1" step="1" placeholder="例如 200" oninput="onCoreInputChange()" />
             </div>
             <div class="field">
-              <label>成交單價</label>
-              <input type="number" id="txPrice" min="0.01" step="0.01" placeholder="例如 6.5" required oninput="onCoreInputChange()" />
+              <label id="priceLabel">成交單價</label>
+              <input type="number" id="txPrice" min="0.0001" step="any" placeholder="例如 6.5" oninput="onCoreInputChange()" />
             </div>
-            <div class="field">
+            <div class="field" id="feeFieldBox">
               <label>
                 <span>手續費 (元) <span id="feeManualTag" class="badge badge-amber" style="display:none;">手動</span></span>
                 <button type="button" class="link-btn" onclick="recalcFeeTax('fee')">依公式重算</button>
               </label>
               <input type="number" id="txFee" min="0" step="1" placeholder="自動計算" oninput="onManualFeeTax('fee')" />
             </div>
-            <div class="field">
+            <div class="field" id="taxFieldBox">
               <label>
                 <span>交易稅 (元) <span id="taxManualTag" class="badge badge-amber" style="display:none;">手動</span></span>
                 <button type="button" class="link-btn" onclick="recalcFeeTax('tax')">依公式重算</button>
               </label>
               <input type="number" id="txTax" min="0" step="1" placeholder="賣出時計算" oninput="onManualFeeTax('tax')" />
             </div>
+            <!-- Dividend Specific Fields (shown only when dividend) -->
+            <div class="field" id="divGrossBox" style="display:none;">
+              <label>
+                <span>股息總額 (元) <span id="divGrossManualTag" class="badge badge-amber" style="display:none;">手動</span></span>
+                <button type="button" class="link-btn" onclick="recalcDivGross()">依股數重算</button>
+              </label>
+              <input type="number" id="txDivGross" min="0" step="1" placeholder="自動計算或直填" oninput="onManualDivGross()" />
+            </div>
+            <div class="field" id="divFeeBox" style="display:none;">
+              <label>
+                <span>股息手續費／匯費 (元)</span>
+                <button type="button" class="link-btn" onclick="resetDivFee()">套用預設</button>
+              </label>
+              <input type="number" id="txDivFee" min="0" step="1" placeholder="例如 10 或 0" oninput="updatePreview()" />
+            </div>
             <div class="field">
               <label>備註（選填）</label>
-              <input type="text" id="txNote" placeholder="例如 零股加碼" />
+              <input type="text" id="txNote" placeholder="例如 零股加碼／季配息" />
             </div>
           </div>
 
           <div class="preview-bar" id="txPreview">
             <span>成交金額：<strong>$0</strong></span>
             <span>實際交割金額：<strong>$0</strong></span>
-            <span id="sellPnlPreview" style="display:none;"></span>
           </div>
 
           <button type="submit" class="btn-primary" id="submitBtn">加入交易紀錄</button>
@@ -551,7 +575,7 @@
       <!-- Transaction History -->
       <div class="card">
         <div class="card-title">
-          <span>交易明細</span>
+          <span>交易與股息明細</span>
           <span class="hint" id="txCountHint">共 0 筆</span>
         </div>
         <div class="table-wrap">
@@ -561,10 +585,10 @@
                 <th>日期</th>
                 <th>類型</th>
                 <th>股數</th>
-                <th>單價</th>
-                <th>手續費</th>
+                <th>單價／每股息</th>
+                <th>手續費／匯費</th>
                 <th>交易稅</th>
-                <th>交割金額</th>
+                <th>交割／實領</th>
                 <th>該筆損益</th>
                 <th>操作</th>
               </tr>
@@ -612,14 +636,22 @@
   <div class="modal-backdrop" id="settingsModal">
     <div class="modal">
       <div class="modal-header">
-        <h3>手續費與稅率設定</h3>
+        <h3>手續費、股息與成本設定</h3>
         <button class="close-btn" onclick="closeModal('settingsModal')">&times;</button>
       </div>
       <div class="stack">
         <div class="field">
+          <label>庫存成本計算方式</label>
+          <select id="setCostMethod">
+            <option value="fifo">先進先出 FIFO（國泰等多數台股券商預設）</option>
+            <option value="avg">移動加權平均</option>
+          </select>
+          <div class="hint">若曾部分賣出且成本與券商 App 對不上，切換成 FIFO 通常即可吻合。</div>
+        </div>
+        <div class="field">
           <label>手續費折扣（1 = 無折扣，0.28 = 2.8折）</label>
           <input type="number" step="0.01" min="0" max="1" id="setFeeDiscount" />
-          <div class="hint">台股公定費率 0.1425%，乘上折扣計算。</div>
+          <div class="hint">國泰電子下單請填 0.28；台股公定費率 0.1425%。</div>
         </div>
         <div class="field">
           <label>手續費最低收費（元）</label>
@@ -628,6 +660,11 @@
             <option value="20">20 元（一般整張低消）</option>
             <option value="0">0 元（免低消）</option>
           </select>
+        </div>
+        <div class="field">
+          <label>預設股息手續費／匯費（元）</label>
+          <input type="number" step="1" min="0" id="setDividendFee" />
+          <div class="hint">跨行領息通常為 10 元，與保管銀行同行則為 0 元（單筆領息時仍可自由修改）。</div>
         </div>
         <div class="field" id="stockTaxSettingBox">
           <label>目前標的證交稅率</label>
@@ -678,8 +715,10 @@
     const STORAGE_KEY = 'tw_stock_tracker_v3';
     let state = {
       ledgerName: '我的台股／ETF 記帳本',
-      feeDiscount: 1,
+      feeDiscount: 0.28,
       minFee: 1,
+      dividendFee: 10,
+      costMethod: 'fifo',
       autoUpdate: false,
       activeStockId: null,
       stocks: []
@@ -689,6 +728,7 @@
     let editingTxId = null;
     let manualFee = false;
     let manualTax = false;
+    let manualDivGross = false;
     let countdownSec = 3600;
     let timerId = null;
     let isFetchingPrice = false;
@@ -697,7 +737,13 @@
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
-          state = { ...state, ...JSON.parse(raw) };
+          const parsed = JSON.parse(raw);
+          state = {
+            ...state,
+            ...parsed,
+            dividendFee: parsed.dividendFee !== undefined ? parsed.dividendFee : 10,
+            costMethod: parsed.costMethod || 'fifo'
+          };
         }
       } catch (e) {}
       if (!state.activeStockId && state.stocks.length > 0) {
@@ -736,34 +782,67 @@
       return Math.floor(amount * taxRate);
     }
 
-    // Weighted Average Cost Engine (同日先買後賣，避免當沖/補登順序導致庫存與損益異常)
+    // Cost Engine: supports both FIFO (台股券商預設) and Weighted Average Cost + Dividends
     function computeMetrics(stock) {
+      const typeOrder = { buy: 0, dividend: 1, sell: 2 };
       const sorted = [...stock.transactions].sort((a, b) => {
         const dateCmp = a.date.localeCompare(b.date);
         if (dateCmp !== 0) return dateCmp;
-        if (a.type !== b.type) return a.type === 'buy' ? -1 : 1;
-        return a.createdAt - b.createdAt;
+        if (a.type !== b.type) return (typeOrder[a.type] ?? 1) - (typeOrder[b.type] ?? 1);
+        return (a.createdAt || 0) - (b.createdAt || 0);
       });
+
       let shares = 0;
       let totalCost = 0;
       let realizedPnl = 0;
+      let totalDividends = 0;
+      const lots = []; // for FIFO: [{ shares, unitCost }]
       const txDetails = {};
 
       for (const tx of sorted) {
-        const gross = tx.shares * tx.price;
-        if (tx.type === 'buy') {
-          const settlement = gross + tx.fee;
+        if (tx.type === 'dividend') {
+          const grossDiv = tx.divGross !== undefined ? tx.divGross : Math.round((tx.shares || 0) * (tx.price || 0));
+          const divFee = tx.fee || 0;
+          const netDiv = Math.max(0, grossDiv - divFee);
+          totalDividends += netDiv;
+          txDetails[tx.id] = { settlement: netDiv, pnl: netDiv };
+        } else if (tx.type === 'buy') {
+          const gross = tx.shares * tx.price;
+          const settlement = gross + (tx.fee || 0);
           shares += tx.shares;
           totalCost += settlement;
+          lots.push({ shares: tx.shares, unitCost: tx.shares > 0 ? settlement / tx.shares : 0 });
           txDetails[tx.id] = { settlement, pnl: null };
         } else {
-          const settlement = gross - tx.fee - tx.tax;
-          const avgCost = shares > 0 ? totalCost / shares : 0;
-          const costBasis = avgCost * tx.shares;
+          const gross = tx.shares * tx.price;
+          const settlement = gross - (tx.fee || 0) - (tx.tax || 0);
+          let costBasis = 0;
+
+          if (state.costMethod === 'fifo') {
+            let remainToSell = tx.shares;
+            while (remainToSell > 0 && lots.length > 0) {
+              const lot = lots[0];
+              if (lot.shares <= remainToSell) {
+                costBasis += lot.shares * lot.unitCost;
+                remainToSell -= lot.shares;
+                lots.shift();
+              } else {
+                costBasis += remainToSell * lot.unitCost;
+                lot.shares -= remainToSell;
+                remainToSell = 0;
+              }
+            }
+            shares -= tx.shares;
+            totalCost = lots.reduce((sum, l) => sum + l.shares * l.unitCost, 0);
+          } else {
+            const avgCost = shares > 0 ? totalCost / shares : 0;
+            costBasis = avgCost * tx.shares;
+            shares -= tx.shares;
+            totalCost = shares > 0 ? Math.max(0, totalCost - costBasis) : 0;
+          }
+
           const pnl = settlement - costBasis;
           realizedPnl += pnl;
-          shares = shares - tx.shares;
-          totalCost = shares > 0 ? Math.max(0, totalCost - costBasis) : 0;
           txDetails[tx.id] = { settlement, pnl };
         }
       }
@@ -774,9 +853,13 @@
       const estSellTax = shares > 0 ? calcTax(marketVal, 'sell', stock.taxRate) : 0;
       const unrealizedPnl = shares > 0 ? (marketVal - estSellFee - estSellTax - totalCost) : 0;
       const unrealizedPct = totalCost > 0 ? (unrealizedPnl / totalCost) * 100 : 0;
-      const totalPnl = realizedPnl + unrealizedPnl;
+      const totalPnl = realizedPnl + unrealizedPnl + totalDividends;
 
-      return { shares, avgCost, totalCost, marketVal, unrealizedPnl, unrealizedPct, realizedPnl, totalPnl, txDetails, sorted };
+      return {
+        shares, avgCost, totalCost, marketVal,
+        unrealizedPnl, unrealizedPct, realizedPnl, totalDividends, totalPnl,
+        txDetails, sorted
+      };
     }
 
     function render() {
@@ -823,8 +906,9 @@
       document.getElementById('countdownBadge').style.display = state.autoUpdate ? 'inline-flex' : 'none';
 
       const m = computeMetrics(stock);
+      const methodLabel = state.costMethod === 'fifo' ? 'FIFO' : '均價';
       document.getElementById('statShares').textContent = `${m.shares.toLocaleString()} 股`;
-      document.getElementById('statCostPerShare').textContent = `均價 ${m.avgCost.toFixed(2)} 元`;
+      document.getElementById('statCostPerShare').textContent = `均價 ${m.avgCost.toFixed(2)} 元（${methodLabel}）`;
       document.getElementById('statMarketVal').textContent = fmtMoney(m.marketVal);
       document.getElementById('statTotalCost').textContent = `成本 ${fmtMoney(m.totalCost)}`;
 
@@ -836,7 +920,7 @@
       const totEl = document.getElementById('statTotalPnl');
       totEl.textContent = (m.totalPnl > 0 ? '+' : '') + fmtMoney(m.totalPnl);
       totEl.className = 'stat-value ' + (m.totalPnl > 0 ? 'profit' : m.totalPnl < 0 ? 'loss' : '');
-      document.getElementById('statRealized').textContent = `已實現 ${(m.realizedPnl > 0 ? '+' : '')}${fmtMoney(m.realizedPnl)}`;
+      document.getElementById('statRealized').textContent = `已實現 ${(m.realizedPnl > 0 ? '+' : '')}${fmtMoney(m.realizedPnl)}｜股息 +${fmtMoney(m.totalDividends)}`;
 
       // Render Table
       const tbody = document.getElementById('txTableBody');
@@ -849,21 +933,28 @@
         [...m.sorted].reverse().forEach(tx => {
           const det = m.txDetails[tx.id];
           const tr = document.createElement('tr');
-          const typeBadge = tx.type === 'buy'
-            ? '<span class="badge badge-red">買入</span>'
-            : '<span class="badge badge-green">賣出</span>';
+          let typeBadge = '<span class="badge badge-red">買入</span>';
+          if (tx.type === 'sell') typeBadge = '<span class="badge badge-green">賣出</span>';
+          if (tx.type === 'dividend') typeBadge = '<span class="badge badge-purple">領股息</span>';
+
           let pnlCell = '—';
           if (det.pnl !== null) {
             const cls = det.pnl > 0 ? 'profit' : det.pnl < 0 ? 'loss' : '';
             pnlCell = `<span class="${cls}" style="font-weight:700;">${det.pnl > 0 ? '+' : ''}${fmtMoney(det.pnl)}</span>`;
           }
+
+          const priceDisplay = tx.type === 'dividend'
+            ? (tx.price ? Number(tx.price).toFixed(3) : '—')
+            : Number(tx.price).toFixed(2);
+          const sharesDisplay = tx.shares ? tx.shares.toLocaleString() : '—';
+
           tr.innerHTML = `
             <td>${tx.date}${tx.note ? `<div style="font-size:11px;color:var(--muted);">${escapeHtml(tx.note)}</div>` : ''}</td>
             <td>${typeBadge}</td>
-            <td>${tx.shares.toLocaleString()}</td>
-            <td>${Number(tx.price).toFixed(2)}</td>
-            <td>${tx.fee}</td>
-            <td>${tx.tax}</td>
+            <td>${sharesDisplay}</td>
+            <td>${priceDisplay}</td>
+            <td>${tx.fee || 0}</td>
+            <td>${tx.tax || 0}</td>
             <td style="font-weight:600;">${fmtMoney(det.settlement)}</td>
             <td>${pnlCell}</td>
             <td>
@@ -886,12 +977,70 @@
       txType = type;
       document.getElementById('btnBuy').className = 'type-btn' + (type === 'buy' ? ' active-buy' : '');
       document.getElementById('btnSell').className = 'type-btn' + (type === 'sell' ? ' active-sell' : '');
-      if (!manualTax) autoFillFeeTax(false, true);
+      document.getElementById('btnDividend').className = 'type-btn' + (type === 'dividend' ? ' active-dividend' : '');
+
+      const isDiv = type === 'dividend';
+      document.getElementById('feeFieldBox').style.display = isDiv ? 'none' : 'block';
+      document.getElementById('taxFieldBox').style.display = isDiv ? 'none' : 'block';
+      document.getElementById('divGrossBox').style.display = isDiv ? 'block' : 'none';
+      document.getElementById('divFeeBox').style.display = isDiv ? 'block' : 'none';
+
+      document.getElementById('sharesLabel').textContent = isDiv ? '參與配息股數（選填）' : '股數';
+      document.getElementById('priceLabel').textContent = isDiv ? '每股配息（元，選填）' : '成交單價';
+      document.getElementById('txShares').required = !isDiv;
+      document.getElementById('txPrice').required = !isDiv;
+      document.getElementById('txDivGross').required = isDiv;
+
+      if (isDiv && !editingTxId) {
+        const stock = getActiveStock();
+        if (stock) {
+          const m = computeMetrics(stock);
+          if (!document.getElementById('txShares').value && m.shares > 0) {
+            document.getElementById('txShares').value = m.shares;
+          }
+        }
+        document.getElementById('txDivFee').value = state.dividendFee ?? 10;
+      }
+
+      if (!isDiv && !manualTax) autoFillFeeTax(false, true);
+      document.getElementById('submitBtn').textContent = editingTxId
+        ? '儲存修改'
+        : (isDiv ? '加入領股息紀錄' : '加入交易紀錄');
       updatePreview();
     }
 
     function onCoreInputChange() {
-      autoFillFeeTax(!manualFee, !manualTax);
+      if (txType === 'dividend') {
+        if (!manualDivGross) autoFillDivGross();
+      } else {
+        autoFillFeeTax(!manualFee, !manualTax);
+      }
+      updatePreview();
+    }
+
+    function autoFillDivGross() {
+      const shares = parseFloat(document.getElementById('txShares').value) || 0;
+      const perShare = parseFloat(document.getElementById('txPrice').value) || 0;
+      if (shares > 0 && perShare > 0) {
+        document.getElementById('txDivGross').value = Math.round(shares * perShare);
+      }
+    }
+
+    function onManualDivGross() {
+      manualDivGross = true;
+      document.getElementById('divGrossManualTag').style.display = 'inline-flex';
+      updatePreview();
+    }
+
+    function recalcDivGross() {
+      manualDivGross = false;
+      document.getElementById('divGrossManualTag').style.display = 'none';
+      autoFillDivGross();
+      updatePreview();
+    }
+
+    function resetDivFee() {
+      document.getElementById('txDivFee').value = state.dividendFee ?? 10;
       updatePreview();
     }
 
@@ -936,6 +1085,20 @@
     function updatePreview() {
       const stock = getActiveStock();
       if (!stock) return;
+      const previewEl = document.getElementById('txPreview');
+
+      if (txType === 'dividend') {
+        const divGross = parseFloat(document.getElementById('txDivGross').value) || 0;
+        const divFee = parseFloat(document.getElementById('txDivFee').value) || 0;
+        const netDiv = Math.max(0, divGross - divFee);
+        previewEl.innerHTML = `
+          <span>股息總額：<strong>${fmtMoney(divGross)}</strong></span>
+          <span>股息匯費：<strong>${fmtMoney(divFee)}</strong></span>
+          <span>實領股息：<strong class="profit">+${fmtMoney(netDiv)}</strong></span>
+        `;
+        return;
+      }
+
       const shares = parseFloat(document.getElementById('txShares').value) || 0;
       const price = parseFloat(document.getElementById('txPrice').value) || 0;
       const fee = parseFloat(document.getElementById('txFee').value) || 0;
@@ -943,7 +1106,6 @@
       const gross = shares * price;
       const settlement = txType === 'buy' ? (gross + fee) : Math.max(0, gross - fee - tax);
 
-      const previewEl = document.getElementById('txPreview');
       let sellHtml = '';
       if (txType === 'sell' && shares > 0 && price > 0) {
         const m = computeMetrics(stock);
@@ -963,25 +1125,36 @@
       const stock = getActiveStock();
       if (!stock) return;
       const date = document.getElementById('txDate').value;
-      const shares = parseInt(document.getElementById('txShares').value, 10);
-      const price = parseFloat(document.getElementById('txPrice').value);
-      const fee = parseFloat(document.getElementById('txFee').value) || 0;
-      const tax = parseFloat(document.getElementById('txTax').value) || 0;
       const note = document.getElementById('txNote').value.trim();
+
+      let payload;
+      if (txType === 'dividend') {
+        const shares = parseInt(document.getElementById('txShares').value, 10) || 0;
+        const price = parseFloat(document.getElementById('txPrice').value) || 0;
+        const divGross = parseFloat(document.getElementById('txDivGross').value) || 0;
+        const fee = parseFloat(document.getElementById('txDivFee').value) || 0;
+        payload = { date, type: 'dividend', shares, price, divGross, fee, tax: 0, note };
+      } else {
+        const shares = parseInt(document.getElementById('txShares').value, 10);
+        const price = parseFloat(document.getElementById('txPrice').value);
+        const fee = parseFloat(document.getElementById('txFee').value) || 0;
+        const tax = parseFloat(document.getElementById('txTax').value) || 0;
+        payload = { date, type: txType, shares, price, fee, tax, note };
+      }
 
       if (editingTxId) {
         const idx = stock.transactions.findIndex(t => t.id === editingTxId);
         if (idx !== -1) {
-          stock.transactions[idx] = { ...stock.transactions[idx], date, type: txType, shares, price, fee, tax, note };
+          stock.transactions[idx] = { ...stock.transactions[idx], ...payload };
         }
-        showToast('已更新交易紀錄');
+        showToast('已更新紀錄');
       } else {
         stock.transactions.push({
           id: 'tx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
           createdAt: Date.now(),
-          date, type: txType, shares, price, fee, tax, note
+          ...payload
         });
-        showToast('已新增交易紀錄');
+        showToast(txType === 'dividend' ? '已新增領股息紀錄' : '已新增交易紀錄');
       }
       saveState();
       cancelEdit();
@@ -995,16 +1168,25 @@
       editingTxId = id;
       setTxType(tx.type);
       document.getElementById('txDate').value = tx.date;
-      document.getElementById('txShares').value = tx.shares;
-      document.getElementById('txPrice').value = tx.price;
-      document.getElementById('txFee').value = tx.fee;
-      document.getElementById('txTax').value = tx.tax;
+      document.getElementById('txShares').value = tx.shares || '';
+      document.getElementById('txPrice').value = tx.price || '';
       document.getElementById('txNote').value = tx.note || '';
-      manualFee = true;
-      manualTax = true;
-      document.getElementById('feeManualTag').style.display = 'inline-flex';
-      document.getElementById('taxManualTag').style.display = 'inline-flex';
-      document.getElementById('formTitle').textContent = '編輯交易紀錄';
+
+      if (tx.type === 'dividend') {
+        document.getElementById('txDivGross').value = tx.divGross !== undefined ? tx.divGross : Math.round((tx.shares || 0) * (tx.price || 0));
+        document.getElementById('txDivFee').value = tx.fee || 0;
+        manualDivGross = true;
+        document.getElementById('divGrossManualTag').style.display = 'inline-flex';
+      } else {
+        document.getElementById('txFee').value = tx.fee;
+        document.getElementById('txTax').value = tx.tax;
+        manualFee = true;
+        manualTax = true;
+        document.getElementById('feeManualTag').style.display = 'inline-flex';
+        document.getElementById('taxManualTag').style.display = 'inline-flex';
+      }
+
+      document.getElementById('formTitle').textContent = '編輯紀錄';
       document.getElementById('submitBtn').textContent = '儲存修改';
       document.getElementById('cancelEditBtn').style.display = 'inline';
       updatePreview();
@@ -1017,16 +1199,18 @@
       document.getElementById('txDate').value = new Date().toISOString().slice(0, 10);
       manualFee = false;
       manualTax = false;
+      manualDivGross = false;
       document.getElementById('feeManualTag').style.display = 'none';
       document.getElementById('taxManualTag').style.display = 'none';
-      document.getElementById('formTitle').textContent = '新增交易紀錄';
+      document.getElementById('divGrossManualTag').style.display = 'none';
+      document.getElementById('formTitle').textContent = '新增交易／股息紀錄';
       document.getElementById('submitBtn').textContent = '加入交易紀錄';
       document.getElementById('cancelEditBtn').style.display = 'none';
       setTxType('buy');
     }
 
     function deleteTx(id) {
-      if (!confirm('確定要刪除這筆交易紀錄嗎？')) return;
+      if (!confirm('確定要刪除這筆紀錄嗎？')) return;
       const stock = getActiveStock();
       stock.transactions = stock.transactions.filter(t => t.id !== id);
       saveState();
@@ -1166,7 +1350,6 @@
 
       let result = null;
       try {
-        // 1. 先嘗試 FinMind（支援直連，最穩定不易被擋）與 Yahoo 即時報價
         result = await queryYahooPrice(sym);
         if (!result) result = await queryFinMindPrice(sym);
         if (!result) result = await queryTwsePrice(sym);
@@ -1224,8 +1407,10 @@
     }
 
     function openSettingsModal() {
+      document.getElementById('setCostMethod').value = state.costMethod || 'fifo';
       document.getElementById('setFeeDiscount').value = state.feeDiscount;
       document.getElementById('setMinFee').value = String(state.minFee);
+      document.getElementById('setDividendFee').value = state.dividendFee ?? 10;
       const stock = getActiveStock();
       const box = document.getElementById('stockTaxSettingBox');
       if (stock) {
@@ -1238,8 +1423,10 @@
     }
 
     function saveSettings() {
+      state.costMethod = document.getElementById('setCostMethod').value || 'fifo';
       state.feeDiscount = parseFloat(document.getElementById('setFeeDiscount').value) || 1;
       state.minFee = parseInt(document.getElementById('setMinFee').value, 10) || 0;
+      state.dividendFee = parseInt(document.getElementById('setDividendFee').value, 10) || 0;
       const stock = getActiveStock();
       if (stock) {
         stock.taxRate = parseFloat(document.getElementById('setTaxRate').value) || 0.001;
