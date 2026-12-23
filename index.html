@@ -317,6 +317,10 @@
       font-weight: 600;
       cursor: pointer;
     }
+    .btn-secondary:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
     .btn-danger {
       padding: 6px 10px;
       border: 1px solid #fecaca;
@@ -458,7 +462,7 @@
               每小時自動更新
             </label>
             <span class="badge badge-blue" id="countdownBadge" style="display:none;">下次更新 60:00</span>
-            <button class="btn-secondary" style="padding:5px 10px;font-size:12px;" onclick="fetchLivePrice(true)">🔄 立即更新</button>
+            <button class="btn-secondary" id="refreshPriceBtn" style="padding:5px 10px;font-size:12px;" onclick="fetchLivePrice(true)">🔄 立即更新</button>
           </div>
         </div>
         <div class="hint" id="priceStatusText">可隨時手動輸入市價試算損益，或點擊立即更新抓取台股報價。</div>
@@ -687,6 +691,7 @@
     let manualTax = false;
     let countdownSec = 3600;
     let timerId = null;
+    let isFetchingPrice = false;
 
     function loadState() {
       try {
@@ -708,7 +713,7 @@
       const el = document.getElementById('toast');
       el.textContent = msg;
       el.classList.add('show');
-      setTimeout(() => el.classList.remove('show'), 2400);
+      setTimeout(() => el.classList.remove('show'), 2600);
     }
 
     function getActiveStock() {
@@ -731,9 +736,14 @@
       return Math.floor(amount * taxRate);
     }
 
-    // Weighted Average Cost Engine
+    // Weighted Average Cost Engine (同日先買後賣，避免當沖/補登順序導致庫存與損益異常)
     function computeMetrics(stock) {
-      const sorted = [...stock.transactions].sort((a, b) => a.date.localeCompare(b.date) || a.createdAt - b.createdAt);
+      const sorted = [...stock.transactions].sort((a, b) => {
+        const dateCmp = a.date.localeCompare(b.date);
+        if (dateCmp !== 0) return dateCmp;
+        if (a.type !== b.type) return a.type === 'buy' ? -1 : 1;
+        return a.createdAt - b.createdAt;
+      });
       let shares = 0;
       let totalCost = 0;
       let realizedPnl = 0;
@@ -752,7 +762,7 @@
           const costBasis = avgCost * tx.shares;
           const pnl = settlement - costBasis;
           realizedPnl += pnl;
-          shares = Math.max(0, shares - tx.shares);
+          shares = shares - tx.shares;
           totalCost = shares > 0 ? Math.max(0, totalCost - costBasis) : 0;
           txDetails[tx.id] = { settlement, pnl };
         }
@@ -1024,7 +1034,7 @@
       showToast('已刪除紀錄');
     }
 
-    // Price & Auto-Update
+    // Price & Auto-Update (Multi-source resilient fetcher)
     function onManualPriceChange(val) {
       const stock = getActiveStock();
       if (!stock) return;
@@ -1040,7 +1050,7 @@
       if (enabled) {
         countdownSec = 3600;
         startTimer();
-        fetchLivePrice(false);
+        fetchLivePrice(true);
       } else {
         stopTimer();
       }
@@ -1066,37 +1076,115 @@
       if (timerId) { clearInterval(timerId); timerId = null; }
     }
 
-    async function fetchLivePrice(manualClick) {
-      const stock = getActiveStock();
-      if (!stock) return;
-      const statusEl = document.getElementById('priceStatusText');
-      statusEl.textContent = `正在查詢 ${stock.symbol} 最新報價...`;
-      const sym = stock.symbol.trim().toUpperCase();
-      // Try TWSE/TPEX via public CORS proxy
-      const urls = [
-        `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_${sym}.tw|otc_${sym}.tw&json=1&delay=0`)}`
-      ];
+    async function fetchWithTimeout(url, timeoutMs = 6500) {
+      const controller = new AbortController();
+      const id = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const res = await fetch(urls[0]);
+        const res = await fetch(url, { signal: controller.signal });
+        clearTimeout(id);
         if (!res.ok) throw new Error('HTTP ' + res.status);
-        const data = await res.json();
-        const item = (data.msgArray || []).find(x => x.z && x.z !== '-') || (data.msgArray || []).find(x => x.y && x.y !== '-');
-        if (item) {
-          const price = parseFloat(item.z && item.z !== '-' ? item.z : item.y);
-          if (!isNaN(price) && price > 0) {
-            stock.currentPrice = price;
-            saveState();
-            render();
-            const nowStr = new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
-            statusEl.textContent = `已於 ${nowStr} 自動更新 ${sym} 報價：${price} 元`;
-            if (manualClick) showToast(`已更新 ${sym} 市價：${price} 元`);
-            return;
+        return await res.json();
+      } catch (e) {
+        clearTimeout(id);
+        throw e;
+      }
+    }
+
+    async function queryYahooPrice(sym) {
+      const suffixes = ['.TW', '.TWO'];
+      const proxies = [
+        u => `https://corsproxy.io/?url=${encodeURIComponent(u)}`,
+        u => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
+        u => `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(u)}`
+      ];
+      for (const sfx of suffixes) {
+        const target = `https://query1.finance.yahoo.com/v8/finance/chart/${sym}${sfx}?interval=1d&range=1d`;
+        for (const wrap of proxies) {
+          try {
+            const data = await fetchWithTimeout(wrap(target), 5500);
+            const meta = data?.chart?.result?.[0]?.meta;
+            const p = meta?.regularMarketPrice ?? meta?.chartPreviousClose;
+            if (typeof p === 'number' && p > 0) {
+              return { price: Number(p.toFixed(2)), source: 'Yahoo 股市' };
+            }
+          } catch (_) {}
+        }
+      }
+      return null;
+    }
+
+    async function queryFinMindPrice(sym) {
+      const d = new Date();
+      d.setDate(d.getDate() - 14);
+      const startDate = d.toISOString().slice(0, 10);
+      const url = `https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockPrice&data_id=${encodeURIComponent(sym)}&start_date=${startDate}`;
+      try {
+        const data = await fetchWithTimeout(url, 6500);
+        if (data && Array.isArray(data.data) && data.data.length > 0) {
+          const latest = data.data[data.data.length - 1];
+          const p = parseFloat(latest.close);
+          if (!isNaN(p) && p > 0) {
+            return { price: Number(p.toFixed(2)), source: `收盤價 (${latest.date})` };
           }
         }
-        throw new Error('無報價資料');
-      } catch (err) {
-        statusEl.textContent = `目前無法自動取得 ${sym} 即時報價（可能休市或瀏覽器連線限制），已保留你輸入的市價。`;
-        if (manualClick) showToast('無法自動抓取，請手動輸入市價');
+      } catch (_) {}
+      return null;
+    }
+
+    async function queryTwsePrice(sym) {
+      const target = `https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=tse_${sym}.tw|otc_${sym}.tw&json=1&delay=0`;
+      const proxies = [
+        u => `https://corsproxy.io/?url=${encodeURIComponent(u)}`,
+        u => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`
+      ];
+      for (const wrap of proxies) {
+        try {
+          const data = await fetchWithTimeout(wrap(target), 5500);
+          const arr = data?.msgArray || [];
+          const item = arr.find(x => x.z && x.z !== '-') || arr.find(x => x.y && x.y !== '-');
+          if (item) {
+            const p = parseFloat(item.z && item.z !== '-' ? item.z : item.y);
+            if (!isNaN(p) && p > 0) {
+              return { price: Number(p.toFixed(2)), source: '證交所報價' };
+            }
+          }
+        } catch (_) {}
+      }
+      return null;
+    }
+
+    async function fetchLivePrice(manualClick) {
+      const stock = getActiveStock();
+      if (!stock || isFetchingPrice) return;
+      isFetchingPrice = true;
+      const btn = document.getElementById('refreshPriceBtn');
+      if (btn) { btn.disabled = true; btn.textContent = '更新中...'; }
+
+      const statusEl = document.getElementById('priceStatusText');
+      const sym = stock.symbol.trim().toUpperCase();
+      statusEl.textContent = `正在查詢 ${sym} 最新報價（切換多個報價來源中）...`;
+
+      let result = null;
+      try {
+        // 1. 先嘗試 FinMind（支援直連，最穩定不易被擋）與 Yahoo 即時報價
+        result = await queryYahooPrice(sym);
+        if (!result) result = await queryFinMindPrice(sym);
+        if (!result) result = await queryTwsePrice(sym);
+
+        if (result && result.price > 0) {
+          stock.currentPrice = result.price;
+          saveState();
+          render();
+          const nowStr = new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
+          statusEl.textContent = `已於 ${nowStr} 更新 ${sym}：${result.price} 元（來源：${result.source}）`;
+          if (manualClick) showToast(`已更新 ${sym} 市價：${result.price} 元`);
+        } else {
+          statusEl.textContent = `查無 ${sym} 報價，請確認代號是否正確或稍後再試（已保留原手動市價）。`;
+          if (manualClick) showToast('查無報價，請確認代號或手動輸入');
+        }
+      } finally {
+        isFetchingPrice = false;
+        if (btn) { btn.disabled = false; btn.textContent = '🔄 立即更新'; }
       }
     }
 
