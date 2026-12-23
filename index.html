@@ -484,9 +484,9 @@
           <div class="stat-sub" id="statCostPerShare">均價 0.00 元</div>
         </div>
         <div class="stat-box">
-          <div class="stat-label">持有總成本／市值</div>
+          <div class="stat-label">預估現值／付出成本</div>
           <div class="stat-value" id="statMarketVal">$0</div>
-          <div class="stat-sub" id="statTotalCost">成本 $0</div>
+          <div class="stat-sub" id="statTotalCost">付出成本 $0</div>
         </div>
         <div class="stat-box">
           <div class="stat-label">未實現損益</div>
@@ -570,6 +570,32 @@
 
           <button type="submit" class="btn-primary" id="submitBtn">加入交易紀錄</button>
         </form>
+      </div>
+
+      <!-- Realized P&L Table -->
+      <div class="card">
+        <div class="card-title">
+          <span>已實現損益明細（賣出＋股息）</span>
+          <span class="hint" id="realizedSummaryHint">合計 $0</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>日期</th>
+                <th>類型</th>
+                <th>股數</th>
+                <th>賣價／每股息</th>
+                <th>對應成本</th>
+                <th>稅費／匯費</th>
+                <th>實際入帳</th>
+                <th>已實現損益</th>
+                <th>報酬率</th>
+              </tr>
+            </thead>
+            <tbody id="realizedTableBody"></tbody>
+          </table>
+        </div>
       </div>
 
       <!-- Transaction History -->
@@ -805,7 +831,7 @@
           const divFee = tx.fee || 0;
           const netDiv = Math.max(0, grossDiv - divFee);
           totalDividends += netDiv;
-          txDetails[tx.id] = { settlement: netDiv, pnl: netDiv };
+          txDetails[tx.id] = { settlement: netDiv, pnl: netDiv, costBasis: 0, returnPct: null };
         } else if (tx.type === 'buy') {
           const gross = tx.shares * tx.price;
           const settlement = gross + (tx.fee || 0);
@@ -842,8 +868,9 @@
           }
 
           const pnl = settlement - costBasis;
+          const returnPct = costBasis > 0 ? (pnl / costBasis) * 100 : 0;
           realizedPnl += pnl;
-          txDetails[tx.id] = { settlement, pnl };
+          txDetails[tx.id] = { settlement, pnl, costBasis, returnPct };
         }
       }
 
@@ -851,12 +878,13 @@
       const marketVal = shares * (stock.currentPrice || 0);
       const estSellFee = shares > 0 ? calcFee(marketVal) : 0;
       const estSellTax = shares > 0 ? calcTax(marketVal, 'sell', stock.taxRate) : 0;
-      const unrealizedPnl = shares > 0 ? (marketVal - estSellFee - estSellTax - totalCost) : 0;
+      const netMarketVal = shares > 0 ? Math.max(0, marketVal - estSellFee - estSellTax) : 0;
+      const unrealizedPnl = shares > 0 ? (netMarketVal - totalCost) : 0;
       const unrealizedPct = totalCost > 0 ? (unrealizedPnl / totalCost) * 100 : 0;
       const totalPnl = realizedPnl + unrealizedPnl + totalDividends;
 
       return {
-        shares, avgCost, totalCost, marketVal,
+        shares, avgCost, totalCost, marketVal, netMarketVal,
         unrealizedPnl, unrealizedPct, realizedPnl, totalDividends, totalPnl,
         txDetails, sorted
       };
@@ -909,8 +937,8 @@
       const methodLabel = state.costMethod === 'fifo' ? 'FIFO' : '均價';
       document.getElementById('statShares').textContent = `${m.shares.toLocaleString()} 股`;
       document.getElementById('statCostPerShare').textContent = `均價 ${m.avgCost.toFixed(2)} 元（${methodLabel}）`;
-      document.getElementById('statMarketVal').textContent = fmtMoney(m.marketVal);
-      document.getElementById('statTotalCost').textContent = `成本 ${fmtMoney(m.totalCost)}`;
+      document.getElementById('statMarketVal').textContent = fmtMoney(m.netMarketVal);
+      document.getElementById('statTotalCost').textContent = `付出成本 ${fmtMoney(m.totalCost)}`;
 
       const unEl = document.getElementById('statUnrealized');
       unEl.textContent = (m.unrealizedPnl > 0 ? '+' : '') + fmtMoney(m.unrealizedPnl);
@@ -921,6 +949,49 @@
       totEl.textContent = (m.totalPnl > 0 ? '+' : '') + fmtMoney(m.totalPnl);
       totEl.className = 'stat-value ' + (m.totalPnl > 0 ? 'profit' : m.totalPnl < 0 ? 'loss' : '');
       document.getElementById('statRealized').textContent = `已實現 ${(m.realizedPnl > 0 ? '+' : '')}${fmtMoney(m.realizedPnl)}｜股息 +${fmtMoney(m.totalDividends)}`;
+
+      // Render Realized P&L Table (Sell + Dividend)
+      const rTbody = document.getElementById('realizedTableBody');
+      rTbody.innerHTML = '';
+      const realizedItems = [...m.sorted].filter(t => t.type === 'sell' || t.type === 'dividend').reverse();
+      const totalRealizedWithDiv = m.realizedPnl + m.totalDividends;
+      document.getElementById('realizedSummaryHint').innerHTML =
+        `共 ${realizedItems.length} 筆｜合計 <strong class="${totalRealizedWithDiv > 0 ? 'profit' : totalRealizedWithDiv < 0 ? 'loss' : ''}">${totalRealizedWithDiv > 0 ? '+' : ''}${fmtMoney(totalRealizedWithDiv)}</strong>`;
+
+      if (realizedItems.length === 0) {
+        rTbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:var(--muted);padding:18px;">尚無賣出或領股息紀錄。</td></tr>';
+      } else {
+        realizedItems.forEach(tx => {
+          const det = m.txDetails[tx.id];
+          const tr = document.createElement('tr');
+          const typeBadge = tx.type === 'sell'
+            ? '<span class="badge badge-green">賣出</span>'
+            : '<span class="badge badge-purple">領股息</span>';
+          const priceDisplay = tx.type === 'dividend'
+            ? (tx.price ? Number(tx.price).toFixed(3) : '—')
+            : Number(tx.price).toFixed(2);
+          const sharesDisplay = tx.shares ? tx.shares.toLocaleString() : '—';
+          const costDisplay = tx.type === 'sell' ? fmtMoney(det.costBasis) : '—';
+          const feeTaxSum = (tx.fee || 0) + (tx.tax || 0);
+          const cls = det.pnl > 0 ? 'profit' : det.pnl < 0 ? 'loss' : '';
+          const pctDisplay = det.returnPct !== null
+            ? `<span class="${cls}">${det.returnPct > 0 ? '+' : ''}${det.returnPct.toFixed(2)}%</span>`
+            : '—';
+
+          tr.innerHTML = `
+            <td>${tx.date}${tx.note ? `<div style="font-size:11px;color:var(--muted);">${escapeHtml(tx.note)}</div>` : ''}</td>
+            <td>${typeBadge}</td>
+            <td>${sharesDisplay}</td>
+            <td>${priceDisplay}</td>
+            <td>${costDisplay}</td>
+            <td>${feeTaxSum}</td>
+            <td style="font-weight:600;">${fmtMoney(det.settlement)}</td>
+            <td class="${cls}" style="font-weight:700;">${det.pnl > 0 ? '+' : ''}${fmtMoney(det.pnl)}</td>
+            <td>${pctDisplay}</td>
+          `;
+          rTbody.appendChild(tr);
+        });
+      }
 
       // Render Table
       const tbody = document.getElementById('txTableBody');
