@@ -4,6 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>台股／ETF 交易紀錄與損益計算機</title>
+  <!-- Firebase Compat SDKs -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <style>
     :root {
       --bg: #f4f6f9;
@@ -43,11 +47,12 @@
     .header-inner {
       max-width: 960px;
       margin: 0 auto;
-      padding: 12px 16px;
+      padding: 10px 16px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
+      flex-wrap: wrap;
     }
     .brand {
       display: flex;
@@ -78,10 +83,14 @@
     .brand-sub {
       font-size: 11px;
       color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
     }
     .header-actions {
       display: flex;
-      gap: 8px;
+      align-items: center;
+      gap: 6px;
       flex-shrink: 0;
     }
     .icon-btn {
@@ -89,8 +98,8 @@
       background: #fff;
       color: var(--text);
       border-radius: 10px;
-      padding: 7px 11px;
-      font-size: 13px;
+      padding: 6px 10px;
+      font-size: 12px;
       font-weight: 600;
       cursor: pointer;
       display: inline-flex;
@@ -98,10 +107,74 @@
       gap: 4px;
     }
     .icon-btn:active { background: #f1f5f9; }
+    .user-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px 4px 4px;
+      border-radius: 999px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 600;
+      max-width: 170px;
+    }
+    .user-avatar {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+    .user-email {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .container {
       max-width: 960px;
       margin: 16px auto;
       padding: 0 14px;
+    }
+    /* Auth Screen */
+    .auth-card {
+      max-width: 440px;
+      margin: 48px auto;
+      text-align: center;
+      padding: 32px 24px;
+    }
+    .auth-card h2 { margin: 12px 0 8px; font-size: 21px; }
+    .auth-card p { color: var(--muted); font-size: 14px; margin: 0 0 24px; }
+    .google-btn {
+      width: 100%;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 1.5px solid #cbd5e1;
+      background: #fff;
+      color: var(--text);
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+    }
+    .google-btn:active { background: #f8fafc; }
+    .sync-banner {
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1e40af;
+      border-radius: 12px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+      font-size: 13px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
     }
     /* Stock Tabs */
     .tabs-bar {
@@ -429,206 +502,241 @@
       <div class="brand">
         <div class="brand-icon">股</div>
         <div style="min-width:0;">
-          <div class="brand-title" id="ledgerTitleDisplay">我的台股／ETF 記帳本</div>
-          <div class="brand-sub">資料僅儲存於個人裝置，隱私獨立</div>
+          <div class="brand-title" id="ledgerTitleDisplay">台股／ETF 雲端記帳本</div>
+          <div class="brand-sub">
+            <span id="syncStatusText">請先登入 Google 帳號</span>
+          </div>
         </div>
       </div>
-      <div class="header-actions">
-        <button class="icon-btn" onclick="openShareModal()">📤 分享／備份</button>
+      <div class="header-actions" id="headerActions" style="display:none;">
+        <div class="user-chip" id="userChip" title="目前登入帳號">
+          <img id="userAvatar" class="user-avatar" src="" alt="" style="display:none;" />
+          <span id="userEmail" class="user-email"></span>
+        </div>
+        <button class="icon-btn" onclick="openShareModal()">📤 備份</button>
         <button class="icon-btn" onclick="openSettingsModal()">⚙️ 設定</button>
+        <button class="icon-btn" style="color:var(--red);" onclick="signOutGoogle()">登出</button>
       </div>
     </div>
   </header>
 
   <main class="container">
-    <!-- Stock Tabs -->
-    <div class="tabs-bar" id="tabsBar"></div>
-
-    <!-- Empty Onboarding View -->
-    <div class="card empty-state" id="emptyState" style="display:none;">
-      <h2>歡迎使用台股／ETF 交易記帳本</h2>
-      <p>每個人的股票代號、自訂股價與買賣紀錄都會獨立保存在自己的手機或電腦瀏覽器中，不會與其他人共用。</p>
-      <div class="empty-actions">
-        <button class="btn-primary" style="width:auto; padding:12px 20px; margin:0;" onclick="openAddStockModal()">＋ 新增第一檔股票／ETF</button>
-      </div>
+    <!-- Loading View -->
+    <div class="card auth-card" id="loadingView">
+      <div style="font-size:28px;">⏳</div>
+      <p style="margin:12px 0 0;">正在檢查登入狀態與載入雲端帳本...</p>
     </div>
 
-    <!-- Main Dashboard -->
-    <div id="dashboard" style="display:none;">
-      <!-- Market Price & Auto Update Card -->
-      <div class="card">
-        <div class="card-title">
-          <span id="activeStockHeader">00406A</span>
-          <button class="btn-danger" onclick="deleteCurrentStock()">刪除標的</button>
-        </div>
-        <div class="price-row">
-          <div class="price-input-group">
-            <label for="currentPriceInput" style="font-size:13px;font-weight:600;color:var(--muted);">目前市價</label>
-            <input type="number" step="0.01" id="currentPriceInput" class="price-input" oninput="onManualPriceChange(this.value)" />
-            <span style="font-size:13px;color:var(--muted);">元</span>
-          </div>
-          <div class="auto-update-box">
-            <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
-              <input type="checkbox" id="autoUpdateToggle" onchange="toggleAutoUpdate(this.checked)" />
-              每小時自動更新
-            </label>
-            <span class="badge badge-blue" id="countdownBadge" style="display:none;">下次更新 60:00</span>
-            <button class="btn-secondary" id="refreshPriceBtn" style="padding:5px 10px;font-size:12px;" onclick="fetchLivePrice(true)">🔄 立即更新</button>
-          </div>
-        </div>
-        <div class="hint" id="priceStatusText">可隨時手動輸入市價試算損益，或點擊立即更新抓取台股報價。</div>
-      </div>
+    <!-- Login View -->
+    <div class="card auth-card" id="authView" style="display:none;">
+      <div class="brand-icon" style="width:52px;height:52px;font-size:24px;margin:0 auto;border-radius:16px;">股</div>
+      <h2>台股／ETF 雲端記帳本</h2>
+      <p>使用 Google 信箱登入，即可在手機、電腦與不同瀏覽器之間自動同步你的個人持股、股息與損益紀錄。每位使用者的資料皆完全獨立加密保存。</p>
+      <button class="google-btn" id="googleLoginBtn" onclick="signInGoogle()">
+        <svg width="20" height="20" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+        使用 Google 帳號登入
+      </button>
+      <div class="hint" id="authErrorText" style="margin-top:12px;color:var(--red);"></div>
+    </div>
 
-      <!-- Summary Stats -->
-      <div class="stats-grid" style="margin-bottom:14px;">
-        <div class="stat-box">
-          <div class="stat-label">目前持有股數</div>
-          <div class="stat-value" id="statShares">0 股</div>
-          <div class="stat-sub" id="statCostPerShare">均價 0.00 元</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">預估現值／付出成本</div>
-          <div class="stat-value" id="statMarketVal">$0</div>
-          <div class="stat-sub" id="statTotalCost">付出成本 $0</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">未實現損益</div>
-          <div class="stat-value" id="statUnrealized">$0</div>
-          <div class="stat-sub" id="statUnrealizedPct">0.00%</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">已實現損益</div>
-          <div class="stat-value" id="statRealizedVal">$0</div>
-          <div class="stat-sub" id="statDivSub">股息 +$0</div>
-        </div>
-        <div class="stat-box">
-          <div class="stat-label">總損益（含已實現＋股息）</div>
-          <div class="stat-value" id="statTotalPnl">$0</div>
-          <div class="stat-sub" id="statTotalSub">未實現＋已實現＋股息</div>
+    <!-- App Content (only shown when logged in) -->
+    <div id="appView" style="display:none;">
+      <!-- Local Migration Banner -->
+      <div class="sync-banner" id="migrationBanner" style="display:none;">
+        <span>📦 偵測到此瀏覽器有先前的舊版記帳資料（<strong id="migrationCount">0</strong> 檔標的），是否匯入到此 Google 帳號的雲端帳本？</span>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-secondary" style="padding:6px 12px;font-size:12px;background:var(--primary);color:#fff;border:none;" onclick="migrateLocalData()">一鍵匯入雲端</button>
+          <button class="btn-secondary" style="padding:6px 10px;font-size:12px;" onclick="dismissMigration()">略過</button>
         </div>
       </div>
 
-      <!-- Add / Edit Transaction Card -->
-      <div class="card">
-        <div class="card-title">
-          <span id="formTitle">新增交易／股息紀錄</span>
-          <button class="link-btn" id="cancelEditBtn" style="display:none;font-size:13px;" onclick="cancelEdit()">取消編輯</button>
-        </div>
+      <!-- Stock Tabs -->
+      <div class="tabs-bar" id="tabsBar"></div>
 
-        <div class="type-toggle">
-          <button type="button" class="type-btn active-buy" id="btnBuy" onclick="setTxType('buy')">買入 (Buy)</button>
-          <button type="button" class="type-btn" id="btnSell" onclick="setTxType('sell')">賣出 (Sell)</button>
-          <button type="button" class="type-btn" id="btnDividend" onclick="setTxType('dividend')">領股息 (Div)</button>
-        </div>
-
-        <form id="txForm" onsubmit="submitTx(event)">
-          <!-- Buy / Sell Fields -->
-          <div class="form-grid" id="tradeFields">
-            <div class="field">
-              <label>日期</label>
-              <input type="date" id="txDate" required />
-            </div>
-            <div class="field">
-              <label id="sharesLabel">股數</label>
-              <input type="number" id="txShares" min="1" step="1" placeholder="例如 200" oninput="onCoreInputChange()" />
-            </div>
-            <div class="field">
-              <label id="priceLabel">成交單價</label>
-              <input type="number" id="txPrice" min="0.0001" step="any" placeholder="例如 6.5" oninput="onCoreInputChange()" />
-            </div>
-            <div class="field" id="feeFieldBox">
-              <label>
-                <span>手續費 (元) <span id="feeManualTag" class="badge badge-amber" style="display:none;">手動</span></span>
-                <button type="button" class="link-btn" onclick="recalcFeeTax('fee')">依公式重算</button>
-              </label>
-              <input type="number" id="txFee" min="0" step="1" placeholder="自動計算" oninput="onManualFeeTax('fee')" />
-            </div>
-            <div class="field" id="taxFieldBox">
-              <label>
-                <span>交易稅 (元) <span id="taxManualTag" class="badge badge-amber" style="display:none;">手動</span></span>
-                <button type="button" class="link-btn" onclick="recalcFeeTax('tax')">依公式重算</button>
-              </label>
-              <input type="number" id="txTax" min="0" step="1" placeholder="賣出時計算" oninput="onManualFeeTax('tax')" />
-            </div>
-            <!-- Dividend Specific Fields (shown only when dividend) -->
-            <div class="field" id="divGrossBox" style="display:none;">
-              <label>
-                <span>股息總額 (元) <span id="divGrossManualTag" class="badge badge-amber" style="display:none;">手動</span></span>
-                <button type="button" class="link-btn" onclick="recalcDivGross()">依股數重算</button>
-              </label>
-              <input type="number" id="txDivGross" min="0" step="1" placeholder="自動計算或直填" oninput="onManualDivGross()" />
-            </div>
-            <div class="field" id="divFeeBox" style="display:none;">
-              <label>
-                <span>股息手續費／匯費 (元)</span>
-                <button type="button" class="link-btn" onclick="resetDivFee()">套用預設</button>
-              </label>
-              <input type="number" id="txDivFee" min="0" step="1" placeholder="例如 10 或 0" oninput="updatePreview()" />
-            </div>
-            <div class="field">
-              <label>備註（選填）</label>
-              <input type="text" id="txNote" placeholder="例如 零股加碼／季配息" />
-            </div>
-          </div>
-
-          <div class="preview-bar" id="txPreview">
-            <span>成交金額：<strong>$0</strong></span>
-            <span>實際交割金額：<strong>$0</strong></span>
-          </div>
-
-          <button type="submit" class="btn-primary" id="submitBtn">加入交易紀錄</button>
-        </form>
-      </div>
-
-      <!-- Realized P&L Table -->
-      <div class="card">
-        <div class="card-title">
-          <span>已實現損益明細（賣出＋股息）</span>
-          <span class="hint" id="realizedSummaryHint">合計 $0</span>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>日期</th>
-                <th>類型</th>
-                <th>股數</th>
-                <th>賣價／每股息</th>
-                <th>對應成本</th>
-                <th>稅費／匯費</th>
-                <th>實際入帳</th>
-                <th>已實現損益</th>
-                <th>報酬率</th>
-              </tr>
-            </thead>
-            <tbody id="realizedTableBody"></tbody>
-          </table>
+      <!-- Empty Onboarding View -->
+      <div class="card empty-state" id="emptyState" style="display:none;">
+        <h2>歡迎使用台股／ETF 雲端記帳本</h2>
+        <p>你的所有股票代號、自訂股價、買賣與股息紀錄都會自動同步到這個 Google 帳號，換手機或電腦登入也能立刻看到最新帳本。</p>
+        <div class="empty-actions">
+          <button class="btn-primary" style="width:auto; padding:12px 20px; margin:0;" onclick="openAddStockModal()">＋ 新增第一檔股票／ETF</button>
         </div>
       </div>
 
-      <!-- Transaction History -->
-      <div class="card">
-        <div class="card-title">
-          <span>交易與股息明細</span>
-          <span class="hint" id="txCountHint">共 0 筆</span>
+      <!-- Main Dashboard -->
+      <div id="dashboard" style="display:none;">
+        <!-- Market Price & Auto Update Card -->
+        <div class="card">
+          <div class="card-title">
+            <span id="activeStockHeader">00406A</span>
+            <button class="btn-danger" onclick="deleteCurrentStock()">刪除標的</button>
+          </div>
+          <div class="price-row">
+            <div class="price-input-group">
+              <label for="currentPriceInput" style="font-size:13px;font-weight:600;color:var(--muted);">目前市價</label>
+              <input type="number" step="0.01" id="currentPriceInput" class="price-input" oninput="onManualPriceChange(this.value)" />
+              <span style="font-size:13px;color:var(--muted);">元</span>
+            </div>
+            <div class="auto-update-box">
+              <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+                <input type="checkbox" id="autoUpdateToggle" onchange="toggleAutoUpdate(this.checked)" />
+                每小時自動更新
+              </label>
+              <span class="badge badge-blue" id="countdownBadge" style="display:none;">下次更新 60:00</span>
+              <button class="btn-secondary" id="refreshPriceBtn" style="padding:5px 10px;font-size:12px;" onclick="fetchLivePrice(true)">🔄 立即更新</button>
+            </div>
+          </div>
+          <div class="hint" id="priceStatusText">可隨時手動輸入市價試算損益，或點擊立即更新抓取台股報價。</div>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>日期</th>
-                <th>類型</th>
-                <th>股數</th>
-                <th>單價／每股息</th>
-                <th>手續費／匯費</th>
-                <th>交易稅</th>
-                <th>交割／實領</th>
-                <th>該筆損益</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody id="txTableBody"></tbody>
-          </table>
+
+        <!-- Summary Stats -->
+        <div class="stats-grid" style="margin-bottom:14px;">
+          <div class="stat-box">
+            <div class="stat-label">目前持有股數</div>
+            <div class="stat-value" id="statShares">0 股</div>
+            <div class="stat-sub" id="statCostPerShare">均價 0.00 元</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">預估現值／付出成本</div>
+            <div class="stat-value" id="statMarketVal">$0</div>
+            <div class="stat-sub" id="statTotalCost">付出成本 $0</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">未實現損益</div>
+            <div class="stat-value" id="statUnrealized">$0</div>
+            <div class="stat-sub" id="statUnrealizedPct">0.00%</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">已實現損益</div>
+            <div class="stat-value" id="statRealizedVal">$0</div>
+            <div class="stat-sub" id="statDivSub">股息 +$0</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">總損益（含已實現＋股息）</div>
+            <div class="stat-value" id="statTotalPnl">$0</div>
+            <div class="stat-sub" id="statTotalSub">含未實現＋已實現＋股息</div>
+          </div>
+        </div>
+
+        <!-- Add / Edit Transaction Card -->
+        <div class="card">
+          <div class="card-title">
+            <span id="formTitle">新增交易／股息紀錄</span>
+            <button class="link-btn" id="cancelEditBtn" style="display:none;font-size:13px;" onclick="cancelEdit()">取消編輯</button>
+          </div>
+
+          <div class="type-toggle">
+            <button type="button" class="type-btn active-buy" id="btnBuy" onclick="setTxType('buy')">買入 (Buy)</button>
+            <button type="button" class="type-btn" id="btnSell" onclick="setTxType('sell')">賣出 (Sell)</button>
+            <button type="button" class="type-btn" id="btnDividend" onclick="setTxType('dividend')">領股息 (Div)</button>
+          </div>
+
+          <form id="txForm" onsubmit="submitTx(event)">
+            <div class="form-grid" id="tradeFields">
+              <div class="field">
+                <label>日期</label>
+                <input type="date" id="txDate" required />
+              </div>
+              <div class="field">
+                <label id="sharesLabel">股數</label>
+                <input type="number" id="txShares" min="1" step="1" placeholder="例如 200" oninput="onCoreInputChange()" />
+              </div>
+              <div class="field">
+                <label id="priceLabel">成交單價</label>
+                <input type="number" id="txPrice" min="0.0001" step="any" placeholder="例如 6.5" oninput="onCoreInputChange()" />
+              </div>
+              <div class="field" id="feeFieldBox">
+                <label>
+                  <span>手續費 (元) <span id="feeManualTag" class="badge badge-amber" style="display:none;">手動</span></span>
+                  <button type="button" class="link-btn" onclick="recalcFeeTax('fee')">依公式重算</button>
+                </label>
+                <input type="number" id="txFee" min="0" step="1" placeholder="自動計算" oninput="onManualFeeTax('fee')" />
+              </div>
+              <div class="field" id="taxFieldBox">
+                <label>
+                  <span>交易稅 (元) <span id="taxManualTag" class="badge badge-amber" style="display:none;">手動</span></span>
+                  <button type="button" class="link-btn" onclick="recalcFeeTax('tax')">依公式重算</button>
+                </label>
+                <input type="number" id="txTax" min="0" step="1" placeholder="賣出時計算" oninput="onManualFeeTax('tax')" />
+              </div>
+              <div class="field" id="divGrossBox" style="display:none;">
+                <label>
+                  <span>股息總額 (元) <span id="divGrossManualTag" class="badge badge-amber" style="display:none;">手動</span></span>
+                  <button type="button" class="link-btn" onclick="recalcDivGross()">依股數重算</button>
+                </label>
+                <input type="number" id="txDivGross" min="0" step="1" placeholder="自動計算或直填" oninput="onManualDivGross()" />
+              </div>
+              <div class="field" id="divFeeBox" style="display:none;">
+                <label>
+                  <span>股息手續費／匯費 (元)</span>
+                  <button type="button" class="link-btn" onclick="resetDivFee()">套用預設</button>
+                </label>
+                <input type="number" id="txDivFee" min="0" step="1" placeholder="例如 10 或 0" oninput="updatePreview()" />
+              </div>
+              <div class="field">
+                <label>備註（選填）</label>
+                <input type="text" id="txNote" placeholder="例如 零股加碼／季配息" />
+              </div>
+            </div>
+
+            <div class="preview-bar" id="txPreview">
+              <span>成交金額：<strong>$0</strong></span>
+              <span>實際交割金額：<strong>$0</strong></span>
+            </div>
+
+            <button type="submit" class="btn-primary" id="submitBtn">加入交易紀錄</button>
+          </form>
+        </div>
+
+        <!-- Realized P&L Table -->
+        <div class="card">
+          <div class="card-title">
+            <span>已實現損益明細（賣出＋股息）</span>
+            <span class="hint" id="realizedSummaryHint">合計 $0</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>日期</th>
+                  <th>類型</th>
+                  <th>股數</th>
+                  <th>賣價／每股息</th>
+                  <th>對應成本</th>
+                  <th>稅費／匯費</th>
+                  <th>實際入帳</th>
+                  <th>已實現損益</th>
+                  <th>報酬率</th>
+                </tr>
+              </thead>
+              <tbody id="realizedTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Transaction History -->
+        <div class="card">
+          <div class="card-title">
+            <span>交易與股息明細</span>
+            <span class="hint" id="txCountHint">共 0 筆</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>日期</th>
+                  <th>類型</th>
+                  <th>股數</th>
+                  <th>單價／每股息</th>
+                  <th>手續費／匯費</th>
+                  <th>交易稅</th>
+                  <th>交割／實領</th>
+                  <th>該筆損益</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="txTableBody"></tbody>
+            </table>
+          </div>
         </div>
       </div>
     </div>
@@ -716,7 +824,7 @@
   <div class="modal-backdrop" id="shareModal">
     <div class="modal">
       <div class="modal-header">
-        <h3>分享與個人備份</h3>
+        <h3>分享與備份</h3>
         <button class="close-btn" onclick="closeModal('shareModal')">&times;</button>
       </div>
       <div class="stack">
@@ -728,12 +836,12 @@
           </div>
         </div>
         <div style="background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:12px;font-size:13px;">
-          <strong>🔒 隱私說明：</strong><br/>
-          把這個網址分享給朋友後，每個人打開都是完全獨立的個人帳本，資料只存在各自的手機／電腦裡，彼此完全看不到對方的股價與明細。
+          <strong>☁️ 雲端帳號同步說明：</strong><br/>
+          朋友打開連結後，用各自的 Google 信箱登入即可建立獨立的雲端帳本，彼此完全看不到對方的紀錄。
         </div>
         <button class="btn-primary" style="margin-top:0;" onclick="copyShareUrl()">🔗 複製分享連結</button>
         <hr style="border:none;border-top:1px solid var(--border);margin:4px 0;" />
-        <div style="font-size:13px;font-weight:700;">跨裝置備份與還原（JSON）</div>
+        <div style="font-size:13px;font-weight:700;">手動 JSON 備份與還原</div>
         <div style="display:flex;gap:8px;">
           <button class="btn-secondary" style="flex:1;" onclick="exportBackup()">⬇️ 匯出備份檔</button>
           <button class="btn-secondary" style="flex:1;" onclick="document.getElementById('importFile').click()">⬆️ 匯入還原</button>
@@ -746,8 +854,22 @@
   <div class="toast" id="toast"></div>
 
   <script>
-    const STORAGE_KEY = 'tw_stock_tracker_v3';
-    let state = {
+    // Firebase Configuration
+    const firebaseConfig = {
+      apiKey: "AIzaSyCXUMjjJ9YDhrJcN4LkOq4cu0MigRTIJVw",
+      authDomain: "tw-etf-4e7da.firebaseapp.com",
+      projectId: "tw-etf-4e7da",
+      storageBucket: "tw-etf-4e7da.firebasestorage.app",
+      messagingSenderId: "121198112522",
+      appId: "1:121198112522:web:ea2a410f6cb30f285e94f3"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const auth = firebase.auth();
+    const db = firebase.firestore();
+
+    const LOCAL_STORAGE_KEY = 'tw_stock_tracker_v3';
+    const DEFAULT_STATE = () => ({
       ledgerName: '我的台股／ETF 記帳本',
       feeDiscount: 0.28,
       minFee: 1,
@@ -756,8 +878,10 @@
       autoUpdate: false,
       activeStockId: null,
       stocks: []
-    };
+    });
 
+    let currentUser = null;
+    let state = DEFAULT_STATE();
     let txType = 'buy';
     let editingTxId = null;
     let manualFee = false;
@@ -766,27 +890,173 @@
     let countdownSec = 3600;
     let timerId = null;
     let isFetchingPrice = false;
+    let saveDebounceId = null;
 
-    function loadState() {
+    function setSyncStatus(text) {
+      const el = document.getElementById('syncStatusText');
+      if (el) el.textContent = text;
+    }
+
+    // Auth Handlers
+    async function signInGoogle() {
+      const btn = document.getElementById('googleLoginBtn');
+      const errEl = document.getElementById('authErrorText');
+      errEl.textContent = '';
+      btn.disabled = true;
+      const provider = new firebase.auth.GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          state = {
-            ...state,
-            ...parsed,
-            dividendFee: parsed.dividendFee !== undefined ? parsed.dividendFee : 10,
-            costMethod: parsed.costMethod || 'fifo'
-          };
+        await auth.signInWithPopup(provider);
+      } catch (err) {
+        if (err.code === 'auth/popup-blocked' || err.code === 'auth/operation-not-supported-in-this-environment') {
+          try {
+            await auth.signInWithRedirect(provider);
+            return;
+          } catch (e2) {
+            errEl.textContent = '登入失敗：' + (e2.message || e2.code);
+          }
+        } else if (err.code !== 'auth/popup-closed-by-user') {
+          errEl.textContent = '登入失敗：' + (err.message || err.code);
         }
-      } catch (e) {}
-      if (!state.activeStockId && state.stocks.length > 0) {
-        state.activeStockId = state.stocks[0].id;
+        btn.disabled = false;
       }
     }
 
+    async function signOutGoogle() {
+      if (!confirm('確定要登出目前的 Google 帳號嗎？')) return;
+      stopTimer();
+      await auth.signOut();
+      showToast('已登出帳號');
+    }
+
+    auth.onAuthStateChanged(async (user) => {
+      document.getElementById('loadingView').style.display = 'none';
+      currentUser = user;
+
+      if (!user) {
+        document.getElementById('authView').style.display = 'block';
+        document.getElementById('appView').style.display = 'none';
+        document.getElementById('headerActions').style.display = 'none';
+        document.getElementById('googleLoginBtn').disabled = false;
+        setSyncStatus('請先登入 Google 帳號');
+        return;
+      }
+
+      document.getElementById('authView').style.display = 'none';
+      document.getElementById('appView').style.display = 'block';
+      document.getElementById('headerActions').style.display = 'flex';
+      document.getElementById('userEmail').textContent = user.email || user.displayName || '已登入';
+      const avatarEl = document.getElementById('userAvatar');
+      if (user.photoURL) {
+        avatarEl.src = user.photoURL;
+        avatarEl.style.display = 'block';
+      } else {
+        avatarEl.style.display = 'none';
+      }
+
+      await loadCloudState();
+    });
+
+    async function loadCloudState() {
+      if (!currentUser) return;
+      setSyncStatus('☁️ 載入雲端資料中...');
+      try {
+        const docRef = db.collection('users').doc(currentUser.uid);
+        const snap = await docRef.get();
+        if (snap.exists && snap.data() && snap.data().ledger) {
+          const cloudData = snap.data().ledger;
+          state = {
+            ...DEFAULT_STATE(),
+            ...cloudData,
+            dividendFee: cloudData.dividendFee !== undefined ? cloudData.dividendFee : 10,
+            costMethod: cloudData.costMethod || 'fifo'
+          };
+          setSyncStatus('☁️ 已與 Google 帳號同步');
+        } else {
+          state = DEFAULT_STATE();
+          setSyncStatus('☁️ 已連線（新雲端帳本）');
+        }
+      } catch (err) {
+        console.error(err);
+        state = DEFAULT_STATE();
+        setSyncStatus('⚠️ 雲端讀取失敗，請確認 Firestore 規則');
+        showToast('雲端讀取失敗：' + (err.code || err.message));
+      }
+
+      if (!state.activeStockId && state.stocks.length > 0) {
+        state.activeStockId = state.stocks[0].id;
+      }
+
+      checkLocalMigration();
+      if (state.autoUpdate) startTimer();
+      render();
+    }
+
+    function checkLocalMigration() {
+      const banner = document.getElementById('migrationBanner');
+      try {
+        const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+        if (!raw) { banner.style.display = 'none'; return; }
+        const localData = JSON.parse(raw);
+        if (Array.isArray(localData.stocks) && localData.stocks.length > 0 && state.stocks.length === 0) {
+          document.getElementById('migrationCount').textContent = localData.stocks.length;
+          banner.style.display = 'flex';
+        } else {
+          banner.style.display = 'none';
+        }
+      } catch (e) {
+        banner.style.display = 'none';
+      }
+    }
+
+    function migrateLocalData() {
+      try {
+        const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+        if (!raw) return;
+        const localData = JSON.parse(raw);
+        if (Array.isArray(localData.stocks) && localData.stocks.length > 0) {
+          state = {
+            ...DEFAULT_STATE(),
+            ...localData,
+            dividendFee: localData.dividendFee !== undefined ? localData.dividendFee : 10,
+            costMethod: localData.costMethod || 'fifo'
+          };
+          if (!state.activeStockId && state.stocks.length > 0) {
+            state.activeStockId = state.stocks[0].id;
+          }
+          document.getElementById('migrationBanner').style.display = 'none';
+          saveState();
+          render();
+          showToast('已將舊紀錄完整匯入你的 Google 雲端帳本！');
+        }
+      } catch (e) {
+        showToast('匯入舊資料失敗');
+      }
+    }
+
+    function dismissMigration() {
+      document.getElementById('migrationBanner').style.display = 'none';
+    }
+
     function saveState() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if (!currentUser) return;
+      setSyncStatus('☁️ 同步中...');
+      if (saveDebounceId) clearTimeout(saveDebounceId);
+      saveDebounceId = setTimeout(async () => {
+        try {
+          await db.collection('users').doc(currentUser.uid).set({
+            ledger: state,
+            email: currentUser.email || '',
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+          }, { merge: true });
+          const nowStr = new Date().toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' });
+          setSyncStatus(`☁️ 已同步 (${nowStr})`);
+        } catch (err) {
+          console.error(err);
+          setSyncStatus('⚠️ 雲端儲存失敗');
+          showToast('雲端儲存失敗：' + (err.code || err.message));
+        }
+      }, 350);
     }
 
     function showToast(msg) {
@@ -816,7 +1086,7 @@
       return Math.floor(amount * taxRate);
     }
 
-    // Cost Engine: supports both FIFO (台股券商預設) and Weighted Average Cost + Dividends
+    // Cost Engine: supports both FIFO and Weighted Average Cost + Dividends
     function computeMetrics(stock) {
       const typeOrder = { buy: 0, dividend: 1, sell: 2 };
       const sorted = [...stock.transactions].sort((a, b) => {
@@ -830,7 +1100,7 @@
       let totalCost = 0;
       let realizedPnl = 0;
       let totalDividends = 0;
-      const lots = []; // for FIFO: [{ shares, unitCost }]
+      const lots = [];
       const txDetails = {};
 
       for (const tx of sorted) {
@@ -901,7 +1171,6 @@
     function render() {
       document.getElementById('ledgerTitleDisplay').textContent = state.ledgerName || '我的台股／ETF 記帳本';
 
-      // Render Tabs
       const tabsBar = document.getElementById('tabsBar');
       tabsBar.innerHTML = '';
       state.stocks.forEach(s => {
@@ -963,7 +1232,7 @@
       totEl.className = 'stat-value ' + (m.totalPnl > 0 ? 'profit' : m.totalPnl < 0 ? 'loss' : '');
       document.getElementById('statTotalSub').textContent = `含未實現＋已實現＋股息`;
 
-      // Render Realized P&L Table (Sell + Dividend)
+      // Render Realized P&L Table
       const rTbody = document.getElementById('realizedTableBody');
       rTbody.innerHTML = '';
       const realizedItems = [...m.sorted].filter(t => t.type === 'sell' || t.type === 'dividend').reverse();
@@ -1006,7 +1275,7 @@
         });
       }
 
-      // Render Table
+      // Render Transaction Table
       const tbody = document.getElementById('txTableBody');
       tbody.innerHTML = '';
       document.getElementById('txCountHint').textContent = `共 ${m.sorted.length} 筆`;
@@ -1231,7 +1500,7 @@
         if (idx !== -1) {
           stock.transactions[idx] = { ...stock.transactions[idx], ...payload };
         }
-        showToast('已更新紀錄');
+        showToast('已更新紀錄並同步雲端');
       } else {
         stock.transactions.push({
           id: 'tx_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
@@ -1302,7 +1571,7 @@
       showToast('已刪除紀錄');
     }
 
-    // Price & Auto-Update (Multi-source resilient fetcher)
+    // Price & Auto-Update
     function onManualPriceChange(val) {
       const stock = getActiveStock();
       if (!stock) return;
@@ -1518,7 +1787,7 @@
       saveState();
       closeModal('settingsModal');
       render();
-      showToast('設定已儲存');
+      showToast('設定已儲存並同步雲端');
     }
 
     function openShareModal() {
@@ -1559,11 +1828,11 @@
         try {
           const parsed = JSON.parse(reader.result);
           if (!Array.isArray(parsed.stocks)) throw new Error('格式錯誤');
-          state = { ...state, ...parsed };
+          state = { ...DEFAULT_STATE(), ...parsed };
           saveState();
           closeModal('shareModal');
           render();
-          showToast('已成功還原備份資料');
+          showToast('已成功還原並同步至雲端');
         } catch (err) {
           alert('匯入失敗：請確認選擇的是正確的 JSON 備份檔。');
         }
@@ -1576,11 +1845,8 @@
       document.getElementById(id).classList.remove('open');
     }
 
-    // Init
-    loadState();
+    // Init date field
     document.getElementById('txDate').value = new Date().toISOString().slice(0, 10);
-    if (state.autoUpdate) startTimer();
-    render();
   </script>
 </body>
 </html>
