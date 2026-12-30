@@ -791,6 +791,13 @@
           <div class="hint">若曾部分賣出且成本與券商 App 對不上，切換成 FIFO 通常即可吻合。</div>
         </div>
         <div class="field">
+          <label style="justify-content:flex-start;gap:8px;cursor:pointer;color:var(--text);">
+            <input type="checkbox" id="setDayTradePriority" style="width:auto;" />
+            同日買賣優先沖銷（現股當沖優先，同國泰 App）
+          </label>
+          <div class="hint">開啟後，同一天有買又有賣時會優先互相沖銷計算單筆損益，不影響原本庫存成本。</div>
+        </div>
+        <div class="field">
           <label>手續費折扣（1 = 無折扣，0.28 = 2.8折）</label>
           <input type="number" step="0.01" min="0" max="1" id="setFeeDiscount" />
           <div class="hint">國泰電子下單請填 0.28；台股公定費率 0.1425%。</div>
@@ -875,6 +882,7 @@
       minFee: 1,
       dividendFee: 10,
       costMethod: 'fifo',
+      dayTradePriority: true,
       autoUpdate: false,
       activeStockId: null,
       stocks: []
@@ -969,7 +977,8 @@
             ...DEFAULT_STATE(),
             ...cloudData,
             dividendFee: cloudData.dividendFee !== undefined ? cloudData.dividendFee : 10,
-            costMethod: cloudData.costMethod || 'fifo'
+            costMethod: cloudData.costMethod || 'fifo',
+            dayTradePriority: cloudData.dayTradePriority !== undefined ? cloudData.dayTradePriority : true
           };
           setSyncStatus('☁️ 已與 Google 帳號同步');
         } else {
@@ -1115,35 +1124,63 @@
           const settlement = gross + (tx.fee || 0);
           shares += tx.shares;
           totalCost += settlement;
-          lots.push({ shares: tx.shares, unitCost: tx.shares > 0 ? settlement / tx.shares : 0 });
+          lots.push({ date: tx.date, shares: tx.shares, unitCost: tx.shares > 0 ? settlement / tx.shares : 0 });
           txDetails[tx.id] = { settlement, pnl: null };
         } else {
           const gross = tx.shares * tx.price;
           const settlement = gross - (tx.fee || 0) - (tx.tax || 0);
           let costBasis = 0;
+          let remainToSell = tx.shares;
 
-          if (state.costMethod === 'fifo') {
-            let remainToSell = tx.shares;
-            while (remainToSell > 0 && lots.length > 0) {
-              const lot = lots[0];
-              if (lot.shares <= remainToSell) {
-                costBasis += lot.shares * lot.unitCost;
-                remainToSell -= lot.shares;
-                lots.shift();
-              } else {
-                costBasis += remainToSell * lot.unitCost;
-                lot.shares -= remainToSell;
-                remainToSell = 0;
+          // 1. 同日買賣優先沖銷（現股當沖優先，同國泰 App）
+          if (state.dayTradePriority !== false) {
+            for (let i = 0; i < lots.length && remainToSell > 0; i++) {
+              if (lots[i].date === tx.date) {
+                if (lots[i].shares <= remainToSell) {
+                  costBasis += lots[i].shares * lots[i].unitCost;
+                  remainToSell -= lots[i].shares;
+                  lots.splice(i, 1);
+                  i--;
+                } else {
+                  costBasis += remainToSell * lots[i].unitCost;
+                  lots[i].shares -= remainToSell;
+                  remainToSell = 0;
+                }
               }
             }
-            shares -= tx.shares;
-            totalCost = lots.reduce((sum, l) => sum + l.shares * l.unitCost, 0);
-          } else {
-            const avgCost = shares > 0 ? totalCost / shares : 0;
-            costBasis = avgCost * tx.shares;
-            shares -= tx.shares;
-            totalCost = shares > 0 ? Math.max(0, totalCost - costBasis) : 0;
           }
+
+          // 2. 剩餘賣出股數依 FIFO 或移動加權平均扣除庫存
+          if (remainToSell > 0) {
+            if (state.costMethod === 'fifo') {
+              while (remainToSell > 0 && lots.length > 0) {
+                const lot = lots[0];
+                if (lot.shares <= remainToSell) {
+                  costBasis += lot.shares * lot.unitCost;
+                  remainToSell -= lot.shares;
+                  lots.shift();
+                } else {
+                  costBasis += remainToSell * lot.unitCost;
+                  lot.shares -= remainToSell;
+                  remainToSell = 0;
+                }
+              }
+            } else {
+              const remShares = lots.reduce((sum, l) => sum + l.shares, 0);
+              const remCost = lots.reduce((sum, l) => sum + l.shares * l.unitCost, 0);
+              const avgCost = remShares > 0 ? remCost / remShares : 0;
+              costBasis += avgCost * remainToSell;
+              const newRemShares = Math.max(0, remShares - remainToSell);
+              lots.length = 0;
+              if (newRemShares > 0) {
+                lots.push({ date: 'avg', shares: newRemShares, unitCost: avgCost });
+              }
+              remainToSell = 0;
+            }
+          }
+
+          shares -= tx.shares;
+          totalCost = lots.reduce((sum, l) => sum + l.shares * l.unitCost, 0);
 
           const pnl = settlement - costBasis;
           const returnPct = costBasis > 0 ? (pnl / costBasis) * 100 : 0;
@@ -1761,6 +1798,7 @@
 
     function openSettingsModal() {
       document.getElementById('setCostMethod').value = state.costMethod || 'fifo';
+      document.getElementById('setDayTradePriority').checked = state.dayTradePriority !== false;
       document.getElementById('setFeeDiscount').value = state.feeDiscount;
       document.getElementById('setMinFee').value = String(state.minFee);
       document.getElementById('setDividendFee').value = state.dividendFee ?? 10;
@@ -1777,6 +1815,7 @@
 
     function saveSettings() {
       state.costMethod = document.getElementById('setCostMethod').value || 'fifo';
+      state.dayTradePriority = document.getElementById('setDayTradePriority').checked;
       state.feeDiscount = parseFloat(document.getElementById('setFeeDiscount').value) || 1;
       state.minFee = parseInt(document.getElementById('setMinFee').value, 10) || 0;
       state.dividendFee = parseInt(document.getElementById('setDividendFee').value, 10) || 0;
