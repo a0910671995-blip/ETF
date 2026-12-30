@@ -1084,6 +1084,12 @@
       return sign + '$' + Math.round(Math.abs(n)).toLocaleString('zh-TW');
     }
 
+    // 台股成交價金採無條件捨去（先 toFixed(4) 避免浮點數誤差如 114.9999999999）
+    function calcGross(shares, price) {
+      if (!shares || !price || shares <= 0 || price <= 0) return 0;
+      return Math.floor(Number((shares * price).toFixed(4)));
+    }
+
     function calcFee(amount) {
       if (!amount || amount <= 0) return 0;
       const raw = Math.floor(amount * 0.001425 * state.feeDiscount);
@@ -1120,14 +1126,14 @@
           totalDividends += netDiv;
           txDetails[tx.id] = { settlement: netDiv, pnl: netDiv, costBasis: 0, returnPct: null };
         } else if (tx.type === 'buy') {
-          const gross = tx.shares * tx.price;
+          const gross = calcGross(tx.shares, tx.price);
           const settlement = gross + (tx.fee || 0);
           shares += tx.shares;
           totalCost += settlement;
           lots.push({ date: tx.date, shares: tx.shares, unitCost: tx.shares > 0 ? settlement / tx.shares : 0 });
           txDetails[tx.id] = { settlement, pnl: null };
         } else {
-          const gross = tx.shares * tx.price;
+          const gross = calcGross(tx.shares, tx.price);
           const settlement = gross - (tx.fee || 0) - (tx.tax || 0);
           let costBasis = 0;
           let remainToSell = tx.shares;
@@ -1190,7 +1196,7 @@
       }
 
       const avgCost = shares > 0 ? totalCost / shares : 0;
-      const marketVal = shares * (stock.currentPrice || 0);
+      const marketVal = calcGross(shares, stock.currentPrice || 0);
       const estSellFee = shares > 0 ? calcFee(marketVal) : 0;
       const estSellTax = shares > 0 ? calcTax(marketVal, 'sell', stock.taxRate) : 0;
       const netMarketVal = shares > 0 ? Math.max(0, marketVal - estSellFee - estSellTax) : 0;
@@ -1439,7 +1445,7 @@
       if (!stock) return;
       const shares = parseFloat(document.getElementById('txShares').value) || 0;
       const price = parseFloat(document.getElementById('txPrice').value) || 0;
-      const gross = shares * price;
+      const gross = calcGross(shares, price);
       if (updateFee) {
         document.getElementById('txFee').value = gross > 0 ? calcFee(gross) : '';
       }
@@ -1493,7 +1499,7 @@
       const price = parseFloat(document.getElementById('txPrice').value) || 0;
       const fee = parseFloat(document.getElementById('txFee').value) || 0;
       const tax = parseFloat(document.getElementById('txTax').value) || 0;
-      const gross = shares * price;
+      const gross = calcGross(shares, price);
       const settlement = txType === 'buy' ? (gross + fee) : Math.max(0, gross - fee - tax);
 
       let sellHtml = '';
